@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pipecat-moses"
+version = "0.1.0"
+description = "Moses realtime speech-to-text (25 European languages) and text-to-speech for Pipecat: hosted in Germany, nothing stored."
+readme = "README.md"
+license = "BSD-2-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "Moses AI" }]
+keywords = ["pipecat", "moses", "speech-to-text", "text-to-speech", "stt", "tts", "voice agent", "realtime",
+            "european", "gdpr", "german"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Sound/Audio :: Speech",
+]
+dependencies = ["pipecat-ai>=1.17.0,<2"]
+
+[project.optional-dependencies]
+example = ["pipecat-ai[runner,silero,openai,webrtc]>=1.17.0,<2", "python-dotenv"]
+
+[project.urls]
+Homepage = "https://moses-ai.com/tts_stt/pipecat.html"
+Documentation = "https://moses-ai.com/tts_stt/pipecat.html"
+Pricing = "https://moses-ai.com/pricing"
+
+[dependency-groups]
+dev = ["pytest", "pytest-asyncio", "websockets", "numpy", "ruff"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pipecat_moses"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "examples", "tests", "README.md", "CHANGELOG.md", "LICENSE", "env.example"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 120
