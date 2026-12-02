@@ -92,7 +92,7 @@ Audio comes as 24 kHz PCM; Pipecat resamples it to the pipeline's output rate.
 development runner:
 
 ```bash
-git clone https://github.com/moses-ai/pipecat-moses && cd pipecat-moses
+git clone https://github.com/mosesplatform/pipecat-moses && cd pipecat-moses
 uv sync --extra example
 cp env.example .env              # MOSES_API_KEY, OPENAI_API_KEY
 uv run examples/voice_agent.py   # open http://localhost:7860/client and talk
