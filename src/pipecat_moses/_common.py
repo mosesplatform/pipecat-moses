@@ -9,7 +9,7 @@
 from pipecat import version as pipecat_version
 from pipecat.transcriptions.language import Language
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
 
 DEFAULT_STT_URL = "wss://moses-ai.com/stt/realtime"
 DEFAULT_TTS_URL = "wss://moses-ai.com/tts/realtime"

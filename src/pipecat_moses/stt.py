@@ -10,6 +10,9 @@ Streams the pipeline's audio to ``wss://moses-ai.com/stt/realtime`` and pushes p
 :class:`~pipecat.frames.frames.InterimTranscriptionFrame` and finals as
 :class:`~pipecat.frames.frames.TranscriptionFrame`. When Pipecat's VAD decides the user stopped speaking, the
 service sends ``flush``, so the final comes at once instead of after the server's own pause detection.
+
+With ``ai_detection=True`` (an add-on, billed on top) the server also judges whether the voice is AI-generated:
+an ``on_ai_speech`` event for about every 12 s of speech, with ``verdict`` ``"ai"``, ``"real"`` or ``"uncertain"``.
 """
 
 import asyncio
@@ -80,7 +83,13 @@ class MosesSTTService(WebsocketSTTService):
         stt = MosesSTTService(
             api_key=os.getenv("MOSES_API_KEY"),
             settings=MosesSTTService.Settings(language=Language.DE),
+            ai_detection=True,                      # optional add-on: is the caller's voice AI-generated?
         )
+
+        @stt.event_handler("on_ai_speech")
+        async def on_ai_speech(service, verdict):
+            if verdict["verdict"] == "ai":
+                ...                                 # e.g. step up verification, hand over to a human
     """
 
     Settings = MosesSTTSettings
@@ -95,6 +104,7 @@ class MosesSTTService(WebsocketSTTService):
         flush_on_vad_stop: bool = True,
         settings: Settings | None = None,
         ttfs_p99_latency: float | None = MOSES_TTFS_P99,
+        ai_detection: bool = False,
         **kwargs,
     ):
         """Initialize the Moses STT service.
@@ -108,6 +118,9 @@ class MosesSTTService(WebsocketSTTService):
                 transcript comes without waiting for the server's pause detection.
             settings: Runtime-updatable settings overriding the defaults.
             ttfs_p99_latency: P99 latency from the end of speech to the final transcript, in seconds.
+            ai_detection: AI speech detection (an add-on, billed per second on top of STT): the server judges
+                whether the caller's voice is AI-generated and the service calls the ``on_ai_speech`` event
+                handler with each verdict (about every 12 s of speech). Fixed for the connection.
             **kwargs: Additional arguments passed to :class:`WebsocketSTTService`.
         """
         default_settings = self.Settings(
@@ -129,6 +142,12 @@ class MosesSTTService(WebsocketSTTService):
         self._api_key = api_key
         self._url = url
         self._flush_on_vad_stop = flush_on_vad_stop
+        self._ai_detection = ai_detection
+        #: With ``ai_detection``: the verdicts so far, one per block of about 12 s of speech.
+        self.ai_speech_blocks: list[dict[str, Any]] = []
+        #: With ``ai_detection``: the verdict over the whole stream, once the server sent ``done``.
+        self.ai_speech: dict[str, Any] | None = None
+        self._register_event_handler("on_ai_speech")
 
         self._receive_task: asyncio.Task | None = None
         self._ready = asyncio.Event()
@@ -257,6 +276,8 @@ class MosesSTTService(WebsocketSTTService):
         params = {"sample_rate": self.sample_rate}
         for key, value in self._config_fields().items():
             params[key] = str(value).lower() if isinstance(value, bool) else value
+        if self._ai_detection:
+            params["ai_detection"] = "true"       # only in the address: fixed when the stream opens
         return f"{self._url}?{urlencode(params)}"
 
     async def _connect(self):
@@ -391,9 +412,16 @@ class MosesSTTService(WebsocketSTTService):
             # The final of this utterance read as English although a language was set; the server decoded it
             # again. The final has already gone to the LLM, so the corrected text is only logged.
             logger.debug(f"{self}: revision of utterance {event.get('id')}: {event.get('text')!r}")
+        elif kind == "ai_speech":
+            verdict = {k: v for k, v in event.items() if k != "type"}
+            self.ai_speech_blocks.append(verdict)
+            await self._call_event_handler("on_ai_speech", verdict)
+        elif kind == "done":
+            if isinstance(event.get("ai_speech"), dict):
+                self.ai_speech = event["ai_speech"]
         elif kind == "error":
             await self.push_error(error_msg=f"{self}: Moses STT error {event.get('code')}: {event.get('message')}")
-        # speech_ended, config, done: nothing to do
+        # speech_ended, config: nothing to do
 
     async def _send_pending_audio(self):
         pending, self._pending_audio, self._pending_bytes = self._pending_audio, [], 0

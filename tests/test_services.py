@@ -63,6 +63,10 @@ class FakeServer:
             if m["type"] == "flush":
                 await ws.send(json.dumps({"type": "final", "id": 1, "text": "hello world", "start": 0,
                                           "end": 1, "language": "en"}))
+                if "ai_detection=true" in ws.request.path:
+                    await ws.send(json.dumps({"type": "ai_speech", "block": 1, "start": 0, "end": 1,
+                                              "verdict": "ai", "p_ai": 0.99, "channel": "phone", "language": "en",
+                                              "calibrated_language": True, "speech_s": 1.0}))
 
     async def _tts(self, ws):
         speaking = None
@@ -112,6 +116,42 @@ async def test_stt_flush_on_vad_stop_gives_a_finalized_transcript():
     assert "language=de" in server.paths[0] and "sample_rate=16000" in server.paths[0]
     assert server.headers["Authorization"] == "Bearer mk_test"
     assert server.headers["User-Agent"].startswith("pipecat-moses/")
+
+
+@pytest.mark.asyncio
+async def test_stt_ai_detection_in_the_address_and_verdicts_to_the_handler():
+    server = FakeServer("stt")
+    ws_server, url = await serve(server)
+    seen = []
+    try:
+        stt = MosesSTTService(api_key="mk_test", url=url, sample_rate=8000, ai_detection=True)
+
+        @stt.event_handler("on_ai_speech")
+        async def on_ai_speech(service, verdict):
+            seen.append(verdict)
+
+        frames = [SleepFrame(0.3), VADUserStartedSpeakingFrame()]
+        frames += [InputAudioRawFrame(audio=CHUNK, sample_rate=8000, num_channels=1) for _ in range(10)]
+        frames += [SleepFrame(0.2), VADUserStoppedSpeakingFrame(stop_secs=0.2), SleepFrame(0.3)]
+        await run_test(stt, frames_to_send=frames)
+    finally:
+        ws_server.close()
+    assert "ai_detection=true" in server.paths[0]
+    assert [v["verdict"] for v in seen] == ["ai"] and "type" not in seen[0]
+    assert stt.ai_speech_blocks == seen
+    assert all("ai_detection" not in m for m in server.received)   # never in a config message
+
+
+@pytest.mark.asyncio
+async def test_stt_without_ai_detection_does_not_ask_for_it():
+    server = FakeServer("stt")
+    ws_server, url = await serve(server)
+    try:
+        stt = MosesSTTService(api_key="mk_test", url=url, sample_rate=16000)
+        await run_test(stt, frames_to_send=[SleepFrame(0.3)])
+    finally:
+        ws_server.close()
+    assert "ai_detection" not in server.paths[0]
 
 
 @pytest.mark.asyncio

@@ -58,6 +58,7 @@ pipeline = Pipeline([
 | `sample_rate` | pipeline input rate | 8000, 16000, 24000, 32000 or 48000 |
 | `flush_on_vad_stop` | `True` | Send `flush` when Pipecat's VAD reports the end of speech |
 | `ttfs_p99_latency` | measured value | P99 end of speech → final transcript, used by Pipecat's turn strategies |
+| `ai_detection` | `False` | AI speech detection (add-on, billed on top of STT): is the caller's voice AI-generated? See below. |
 
 `Settings` (change them at runtime with `STTUpdateSettingsFrame`; no reconnect):
 
@@ -66,6 +67,24 @@ pipeline = Pipeline([
 | `language` | `None` (detect) | `bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk`. Set it when you know it: short utterances are then decoded again in that language if they come out as English. |
 | `endpoint_ms` | server default (300) | The server's own end-of-utterance pause, 100–3000 ms |
 | `interim_results` | `True` | Partial transcripts |
+
+**AI speech detection.** With `ai_detection=True` the server also judges whether the voice is AI-generated (text
+to speech, voice cloning). About every 12 s of speech the service calls `on_ai_speech` with a verdict: `"ai"`,
+`"real"` or `"uncertain"` (the audio channel can't be trusted, e.g. a neural codec), plus `p_ai` (0–1) and the
+`channel` heard (`clean`, `phone`, `lossy-wb`, `neural`). Calibrated for en, de, fr, es, it, nl and pt, and for
+phone audio. A verdict is a strong signal, not proof: use it to step up verification.
+
+```python
+stt = MosesSTTService(api_key=os.getenv("MOSES_API_KEY"), ai_detection=True,
+                      settings=MosesSTTService.Settings(language=Language.EN))
+
+@stt.event_handler("on_ai_speech")
+async def on_ai_speech(service, verdict):
+    if verdict["verdict"] == "ai":
+        await task.queue_frame(TTSSpeakFrame("For your security, I'll call you back on your registered number."))
+```
+
+Details: [API reference](https://moses-ai.com/tts_stt/api.html#stt-detect), prices: [pricing](https://moses-ai.com/pricing/).
 
 ### `MosesTTSService`
 
