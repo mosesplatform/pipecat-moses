@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- `MosesSTTService(ai_detection=True)`: AI speech detection, an add-on billed on top of STT. The server judges
+  whether the voice is AI-generated; each verdict (`ai`, `real` or `uncertain`, about every 12 s of speech) goes
+  to the `on_ai_speech` event handler and into `ai_speech_blocks`, the one for the whole stream into `ai_speech`.
+
 ## 0.1.0
 
 - `MosesSTTService`: realtime speech-to-text over `wss://moses-ai.com/stt/realtime`, partial and final
