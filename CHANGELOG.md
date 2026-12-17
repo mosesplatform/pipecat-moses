@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.0
+
+- `MosesSTTService(diarization=True, max_speakers=None)`: speaker labels, an add-on billed on top of STT. Each
+  final `TranscriptionFrame` carries `speaker` (`TranscriptionSpeaker`, label `S1`, `S2`, ...); the new
+  `speaker_format` setting writes it into the text; `speakers` holds each speaker's speech time after the stream.
+- Tested with Pipecat 1.18.0.
+
 ## 0.2.0
 
 - `MosesSTTService(ai_detection=True)`: AI speech detection, an add-on billed on top of STT. The server judges

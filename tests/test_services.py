@@ -61,8 +61,10 @@ class FakeServer:
             m = json.loads(msg)
             self.received.append(m)
             if m["type"] == "flush":
-                await ws.send(json.dumps({"type": "final", "id": 1, "text": "hello world", "start": 0,
-                                          "end": 1, "language": "en"}))
+                final = {"type": "final", "id": 1, "text": "hello world", "start": 0, "end": 1, "language": "en"}
+                if "diarization=true" in ws.request.path:
+                    final["speaker"] = "S1"
+                await ws.send(json.dumps(final))
                 if "ai_detection=true" in ws.request.path:
                     await ws.send(json.dumps({"type": "ai_speech", "block": 1, "start": 0, "end": 1,
                                               "verdict": "ai", "p_ai": 0.99, "channel": "phone", "language": "en",
@@ -143,6 +145,27 @@ async def test_stt_ai_detection_in_the_address_and_verdicts_to_the_handler():
 
 
 @pytest.mark.asyncio
+async def test_stt_diarization_puts_the_speaker_on_finals():
+    server = FakeServer("stt")
+    ws_server, url = await serve(server)
+    try:
+        stt = MosesSTTService(api_key="mk_test", url=url, sample_rate=16000, diarization=True, max_speakers=4,
+                              settings=MosesSTTService.Settings(speaker_format="Speaker {speaker_number}: {text}"))
+        frames = [SleepFrame(0.3), VADUserStartedSpeakingFrame()]
+        frames += [InputAudioRawFrame(audio=CHUNK, sample_rate=16000, num_channels=1) for _ in range(10)]
+        frames += [SleepFrame(0.2), VADUserStoppedSpeakingFrame(stop_secs=0.2), SleepFrame(0.3)]
+        down, _ = await run_test(stt, frames_to_send=frames)
+    finally:
+        ws_server.close()
+    assert "diarization=true" in server.paths[0] and "max_speakers=4" in server.paths[0]
+    final = next(f for f in down if isinstance(f, TranscriptionFrame))
+    assert final.speaker.label == "S1" and final.speaker.number == 1
+    assert final.text == "Speaker 1: hello world"
+    with pytest.raises(ValueError):
+        MosesSTTService(api_key="mk_test", diarization=True, max_speakers=21)
+
+
+@pytest.mark.asyncio
 async def test_stt_without_ai_detection_does_not_ask_for_it():
     server = FakeServer("stt")
     ws_server, url = await serve(server)
@@ -151,7 +174,7 @@ async def test_stt_without_ai_detection_does_not_ask_for_it():
         await run_test(stt, frames_to_send=[SleepFrame(0.3)])
     finally:
         ws_server.close()
-    assert "ai_detection" not in server.paths[0]
+    assert "ai_detection" not in server.paths[0] and "diarization" not in server.paths[0]
 
 
 @pytest.mark.asyncio
