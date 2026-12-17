@@ -59,6 +59,8 @@ pipeline = Pipeline([
 | `flush_on_vad_stop` | `True` | Send `flush` when Pipecat's VAD reports the end of speech |
 | `ttfs_p99_latency` | measured value | P99 end of speech → final transcript, used by Pipecat's turn strategies |
 | `ai_detection` | `False` | AI speech detection (add-on, billed on top of STT): is the caller's voice AI-generated? See below. |
+| `diarization` | `False` | Speaker labels (add-on, billed on top of STT): who spoke when. See below. |
+| `max_speakers` | `None` (20) | With `diarization`: at most this many speakers, 1–20 |
 
 `Settings` (change them at runtime with `STTUpdateSettingsFrame`; no reconnect):
 
@@ -67,6 +69,7 @@ pipeline = Pipeline([
 | `language` | `None` (detect) | `bg cs da de el en es et fi fr hr hu it lt lv mt nl pl pt ro ru sk sl sv uk`. Set it when you know it: short utterances are then decoded again in that language if they come out as English. |
 | `endpoint_ms` | server default (300) | The server's own end-of-utterance pause, 100–3000 ms |
 | `interim_results` | `True` | Partial transcripts |
+| `speaker_format` | `None` | With `diarization`: e.g. `"Speaker {speaker_number}: {text}"` writes the speaker into the text the LLM sees (`{speaker}` is the label, `S1`) |
 
 **AI speech detection.** With `ai_detection=True` the server also judges whether the voice is AI-generated (text
 to speech, voice cloning). About every 12 s of speech the service calls `on_ai_speech` with a verdict: `"ai"`,
@@ -85,6 +88,18 @@ async def on_ai_speech(service, verdict):
 ```
 
 Details: [API reference](https://moses-ai.com/tts_stt/api.html#stt-detect), prices: [pricing](https://moses-ai.com/pricing/).
+
+**Diarization.** With `diarization=True` every final `TranscriptionFrame` carries `speaker` (Pipecat's
+`TranscriptionSpeaker`, label `"S1"`, `"S2"`, … in the order people first speak, valid within one connection).
+It comes with the final, without extra delay. Set `speaker_format` to put it in the text, for example when
+several people share one microphone. After the stream, `stt.speakers` holds each speaker's speech time.
+
+```python
+stt = MosesSTTService(api_key=os.getenv("MOSES_API_KEY"), diarization=True,
+                      settings=MosesSTTService.Settings(speaker_format="Speaker {speaker_number}: {text}"))
+```
+
+Details: [API reference](https://moses-ai.com/tts_stt/api.html#stt-diarize), prices: [pricing](https://moses-ai.com/pricing/).
 
 ### `MosesTTSService`
 
@@ -135,7 +150,7 @@ Measured from Germany, network included:
 
 ## Compatibility
 
-Tested with Pipecat 1.17.0. Python 3.11+.
+Tested with Pipecat 1.17.0 and 1.18.0. Python 3.11+.
 
 ## Links
 

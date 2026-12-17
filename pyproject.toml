@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pipecat-moses"
-version = "0.2.0"
+version = "0.3.0"
 description = "Moses realtime speech-to-text (25 European languages) and text-to-speech for Pipecat: hosted in Germany, nothing stored."
 readme = "README.md"
 license = "BSD-2-Clause"

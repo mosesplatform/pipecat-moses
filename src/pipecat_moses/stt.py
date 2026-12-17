@@ -13,6 +13,10 @@ service sends ``flush``, so the final comes at once instead of after the server'
 
 With ``ai_detection=True`` (an add-on, billed on top) the server also judges whether the voice is AI-generated:
 an ``on_ai_speech`` event for about every 12 s of speech, with ``verdict`` ``"ai"``, ``"real"`` or ``"uncertain"``.
+
+With ``diarization=True`` (an add-on, billed on top) every final :class:`~pipecat.frames.frames.TranscriptionFrame`
+carries ``speaker`` (label ``"S1"``, ``"S2"``, ... in the order people first speak); ``speaker_format`` in the
+settings can also write it into the text, e.g. ``"Speaker {speaker_number}: {text}"``.
 """
 
 import asyncio
@@ -69,10 +73,15 @@ class MosesSTTSettings(STTSettings):
         endpoint_ms: Pause that ends an utterance on the server, 100-3000 ms (server default 300). With
             ``flush_on_vad_stop`` Pipecat's VAD usually ends the utterance first.
         interim_results: Whether to receive partial transcripts while the user speaks.
+        speaker_format: With ``diarization``: a format for the text of each final, with ``{speaker}`` (the label,
+            ``S1``), ``{speaker_number}`` and ``{text}``, e.g. ``"Speaker {speaker_number}: {text}"``. ``None``
+            (default) leaves the text as heard; the speaker is in the frame's ``speaker`` either way. Applied
+            locally, without reconnecting.
     """
 
     endpoint_ms: int | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
     interim_results: bool | NotGiven = field(default_factory=lambda: NOT_GIVEN)
+    speaker_format: str | None | NotGiven = field(default_factory=lambda: NOT_GIVEN)
 
 
 class MosesSTTService(WebsocketSTTService):
@@ -105,6 +114,8 @@ class MosesSTTService(WebsocketSTTService):
         settings: Settings | None = None,
         ttfs_p99_latency: float | None = MOSES_TTFS_P99,
         ai_detection: bool = False,
+        diarization: bool = False,
+        max_speakers: int | None = None,
         **kwargs,
     ):
         """Initialize the Moses STT service.
@@ -121,6 +132,9 @@ class MosesSTTService(WebsocketSTTService):
             ai_detection: AI speech detection (an add-on, billed per second on top of STT): the server judges
                 whether the caller's voice is AI-generated and the service calls the ``on_ai_speech`` event
                 handler with each verdict (about every 12 s of speech). Fixed for the connection.
+            diarization: Speaker labels (an add-on, billed per second on top of STT): every final transcription
+                frame carries ``speaker``, without extra delay. Fixed for the connection.
+            max_speakers: With ``diarization``: at most this many speakers (1-20).
             **kwargs: Additional arguments passed to :class:`WebsocketSTTService`.
         """
         default_settings = self.Settings(
@@ -128,6 +142,7 @@ class MosesSTTService(WebsocketSTTService):
             language=None,
             endpoint_ms=None,
             interim_results=True,
+            speaker_format=None,
         )
         if settings is not None:
             default_settings.apply_update(settings)
@@ -142,7 +157,13 @@ class MosesSTTService(WebsocketSTTService):
         self._api_key = api_key
         self._url = url
         self._flush_on_vad_stop = flush_on_vad_stop
+        if max_speakers is not None and not 1 <= max_speakers <= 20:
+            raise ValueError("max_speakers must be 1-20")
         self._ai_detection = ai_detection
+        self._diarization = diarization
+        self._max_speakers = max_speakers
+        #: With ``diarization``: each speaker's speech time (``[{"speaker", "speech_s"}]``), once ``done`` came.
+        self.speakers: list[dict[str, Any]] | None = None
         #: With ``ai_detection``: the verdicts so far, one per block of about 12 s of speech.
         self.ai_speech_blocks: list[dict[str, Any]] = []
         #: With ``ai_detection``: the verdict over the whole stream, once the server sent ``done``.
@@ -278,6 +299,10 @@ class MosesSTTService(WebsocketSTTService):
             params[key] = str(value).lower() if isinstance(value, bool) else value
         if self._ai_detection:
             params["ai_detection"] = "true"       # only in the address: fixed when the stream opens
+        if self._diarization:
+            params["diarization"] = "true"        # the same
+            if self._max_speakers:
+                params["max_speakers"] = int(self._max_speakers)
         return f"{self._url}?{urlencode(params)}"
 
     async def _connect(self):
@@ -401,8 +426,9 @@ class MosesSTTService(WebsocketSTTService):
                 await self.emit_stt_usage_metrics()
                 # With the VAD flush, the flush's final closes the turn (confirm_finalize above); without it
                 # every server final does.
+                speaker = self._speaker(event.get("speaker")) if self._diarization else None
                 await self._push_transcription_runs(
-                    [(None, text)], language=self._frame_language(event), result=event,
+                    [(speaker, self._apply_speaker_format(text, speaker))], language=self._frame_language(event), result=event,
                     finalized=not self._flush_on_vad_stop,
                 )
                 await self._handle_transcription(text, True, self._frame_language(event))
@@ -419,6 +445,8 @@ class MosesSTTService(WebsocketSTTService):
         elif kind == "done":
             if isinstance(event.get("ai_speech"), dict):
                 self.ai_speech = event["ai_speech"]
+            if isinstance(event.get("speakers"), list):
+                self.speakers = event["speakers"]
         elif kind == "error":
             await self.push_error(error_msg=f"{self}: Moses STT error {event.get('code')}: {event.get('message')}")
         # speech_ended, config: nothing to do
